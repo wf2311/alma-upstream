@@ -859,12 +859,62 @@ func memberOrders(o Orders, m *Member) []string {
 	return rules
 }
 
+var legionOpCloseRe = lazyre.New(`(?i)</legion-op\b`)
+
+func neutralizeLegionTag(text string) string {
+	return legionOpCloseRe.ReplaceAllStringFunc(text, func(m string) string {
+		return "&lt;" + m[1:]
+	})
+}
+
+func commanderCarried(u *Unit) string {
+	var lines []string
+	for _, n := range u.Notes {
+		lines = append(lines, neutralizeLegionTag(n))
+	}
+	for _, a := range u.Abilities {
+		lines = append(lines, neutralizeLegionTag(a.Text))
+	}
+	ls := u.Lessons
+	if len(ls) > 3 {
+		ls = ls[len(ls)-3:]
+	}
+	for _, l := range ls {
+		lines = append(lines, neutralizeLegionTag("Last time: "+l.Text))
+	}
+	var skills []string
+	for _, s := range u.Skills {
+		skills = append(skills, neutralizeLegionTag(s))
+	}
+	if len(lines) == 0 && len(skills) == 0 {
+		return ""
+	}
+	out := []string{"Your role for this operation: commander " + titleCase(u.Callsign) + "."}
+	if len(lines) > 0 {
+		var b bytes.Buffer
+		b.WriteString("Your standing notes, abilities and lessons:")
+		for _, l := range lines {
+			b.WriteString("\n- " + l)
+		}
+		out = append(out, b.String())
+	}
+	if len(skills) > 0 {
+		out = append(out, "Skills for you as commander: "+strings.Join(skills, ", ")+".")
+	}
+	return strings.Join(out, "\n\n")
+}
+
 // commanderBrief is the commander's orders for one operation.
 func commanderBrief(op *Op, squad *Squad, members []commandUnit, almaLed bool) string {
 	o := squad.Orders
+	var cmd *Unit
 	var others []commandUnit
 	for _, m := range members {
-		if m.unit.Role != "cmd" {
+		if m.unit.Role == "cmd" {
+			if cmd == nil {
+				cmd = m.unit
+			}
+		} else {
 			others = append(others, m)
 		}
 	}
@@ -950,8 +1000,13 @@ func commanderBrief(op *Op, squad *Squad, members []commandUnit, almaLed bool) s
 	var b strings.Builder
 	b.WriteString("<legion-op id=\"" + op.ID + "\">\n")
 	b.WriteString("You command the squad \"" + squad.Name + "\" (formation: " + squad.Formation + ") in " + squad.Cwd + ".\n\n")
-	b.WriteString("Task: " + op.Task + "\n\n")
-	b.WriteString("Your squad — each one runs with exactly its agent, model and computer:\n" + roster + "\n\n")
+	b.WriteString("Task: " + op.Task)
+	if cmd != nil {
+		if extra := commanderCarried(cmd); extra != "" {
+			b.WriteString("\n\n" + extra)
+		}
+	}
+	b.WriteString("\n\nYour squad — each one runs with exactly its agent, model and computer:\n" + roster + "\n\n")
 	b.WriteString("How this squad fights — " + label(formationPlay, squad.Formation) + "\n\n")
 	b.WriteString("How the operation runs (every `alma legion` command here applies to this operation):\n")
 	for i, s := range steps {
